@@ -74,6 +74,13 @@ jobs:
       - name: Install dependencies
         run: composer install --prefer-dist --no-interaction --no-progress
 
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Verify the preview CLI
+        run: node --test tests/preview.test.mjs
+
       - name: Check formatting
         run: composer format:check
 

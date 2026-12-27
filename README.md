@@ -108,6 +108,7 @@ Use `ai-harness doctor`, `ai-harness setup`, or the generated `./.ai-harness` la
 | `./.ai-harness composer ...` | Run Composer in the configured runtime. |
 | `./.ai-harness php ...` | Run PHP in the configured runtime. |
 | `./.ai-harness npm ...` | Run npm in the configured runtime. |
+| `ai-harness preview` | [Verify a signed preview locally or via Expose](docs/commands.md#preview). |
 | `./.ai-harness doctor` | Check the configuration, tools, and managed files. |
 | `./.ai-harness setup` | Prepare the current checkout or worktree. |
 | `./.ai-harness cleanup` | Remove only the resources that the harness owns. |
