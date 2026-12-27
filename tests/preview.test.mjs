@@ -171,13 +171,14 @@ test('local TLS must verify before Chromium gets the leaf public key', t => {
 const cli = fileURLToPath(new URL('../bin/ai-harness', import.meta.url));
 
 function machine(t, scenario, args = [], overrides = {}) {
+    const site = scenario === 'port' ? 'https://demo.test:8443' : 'https://demo.test';
     const cwd = mkdtempSync(join(tmpdir(), 'harness-remote-'));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
     for (const dir of ['ai-harness', 'dev', 'node_modules/playwright']) {
         mkdirSync(join(cwd, dir), { recursive: true });
     }
     writeFileSync(join(cwd, 'ai-harness/preview-mode'), 'remote\n');
-    writeFileSync(join(cwd, '.env'), 'APP_ENV=local\nAPP_URL="https://demo.test"\n');
+    writeFileSync(join(cwd, '.env'), `APP_ENV=local\nAPP_URL="${site}"\n`);
     writeFileSync(join(cwd, 'mock.cjs'), `
         const https = require('node:https');
         if (process.env.SCENARIO === 'stalled') {
@@ -187,7 +188,7 @@ function machine(t, scenario, args = [], overrides = {}) {
         const tls = require('node:tls');
         const { EventEmitter } = require('node:events');
         https.get = (origin, opts, cb) => {
-            if (origin !== 'https://demo.test' || opts.family !== 4) throw Error();
+            if (origin !== '${site}' || opts.family !== 4) throw Error();
             cb({ resume() {}, statusCode: process.env.SCENARIO === 'down' ? 500 : 200 });
             return new EventEmitter();
         };
@@ -199,7 +200,7 @@ function machine(t, scenario, args = [], overrides = {}) {
 echo '{"report":{"dns_addr":"127.0.0.1:1081"}}'
 `, { mode: 0o700 });
     writeFileSync(join(cwd, 'expose'), `#!/bin/sh
-[ "$*" = "share https://demo.test --dns=127.0.0.1:1081 --no-interaction --no-ansi" ] || exit 2
+[ "$*" = "share ${site} --dns=127.0.0.1:1081 --no-interaction --no-ansi" ] || exit 2
 trap 'echo done > stopped; exit 0' TERM
 touch started
 echo 'secret'
@@ -211,7 +212,7 @@ while true; do sleep 0.05; done
         import { existsSync } from 'node:fs';
         let verified = false, i = 0;
         export function preflight(origin) {
-            if (origin === 'https://demo.test' && !existsSync('started')) return;
+            if (origin === '${site}' && !existsSync('started')) return;
             if (origin !== 'https://demo.sharedwithexpose.com' || process.env.SCENARIO === 'mismatch') throw Error();
             if (process.env.SCENARIO === 'stalled') return new Promise(() => {});
             verified = true;
@@ -257,6 +258,7 @@ test('remote machine starts Expose automatically and keeps it alive until stoppe
 
 for (const [scenario, stage, started, args, overrides] of [
     ['stalled', 'deadline', true],
+    ['port', 'expose', true, [], { SCENARIO: 'offline' }],
     ['down', 'local', false],
     ['offline', 'expose', true],
     ['mismatch', 'tunnel', true],

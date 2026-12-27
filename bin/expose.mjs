@@ -24,7 +24,7 @@ export function previewTarget(input) {
     const mode = input === '--remote' ? 'remote' : input === '--local' ? 'local' : configuredMode();
     if (!['local', 'remote'].includes(mode)) throw new Error();
     const env = parseEnv(readFileSync('.env', 'utf8'));
-    if (env.APP_ENV !== 'local' || !/^https:\/\/[a-z0-9.-]+\.test\/?$/.test(env.APP_URL)) throw new Error();
+    if (env.APP_ENV !== 'local' || !/^https:\/\/[a-z0-9.-]+\.test(?::[1-9]\d{0,4})?\/?$/.test(env.APP_URL)) throw new Error();
     const origin = new URL(env.APP_URL).origin;
     return { input: origin, remote: mode === 'remote' };
 }
