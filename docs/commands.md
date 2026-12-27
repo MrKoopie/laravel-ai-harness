@@ -166,7 +166,7 @@ The default is the current directory.
 ## Preview
 
 Run `ai-harness preview` from the root of a trusted project with Node 22.15+,
-Playwright, Chromium and a project adapter. For a project-local installation
+Playwright 1.48+, Chromium and a project adapter. For a project-local installation
 use `vendor/bin/ai-harness preview`. The command reads the literal HTTPS
 `.test` APP_URL and APP_ENV=local from the project .env and executes
 `dev/preview.mjs` with the project's Playwright installation.
@@ -210,6 +210,10 @@ The runner checks the project and local HTTPS response first, reads Yerd's
 loopback DNS listener, starts Expose and repeats preflight on its HTTPS
 `*.sharedwithexpose.com` origin. Browser checks then run through the tunnel.
 Verification has a three-minute deadline from Expose startup until handoff.
+A supervisor runs the remote adapter in a worker so blocking project code
+cannot delay tunnel shutdown. When PHP remains the parent, the supervisor
+checks that it is still running even after handoff. WebSockets must use
+WSS on the same host and port as the preview.
 After the exercise the runner allows up to ten seconds for pending assets,
 XHR and fetch calls to finish. Failures through browser shutdown block handoff.
 Failure stops the tunnel without returning a local fallback. Keep the command

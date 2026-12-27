@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
@@ -54,21 +55,10 @@ function destination(url) {
 }
 
 const monitored = new Set(['stylesheet', 'script', 'font', 'image', 'xhr', 'fetch']);
-let deadline;
-let tunnel;
 let stage = 'origin';
-try {
-    const { input, remote } = previewTarget(process.argv[2]);
-    const { origin: localOrigin, protocol, hostname, port } = new URL(input);
-    let origin = localOrigin;
-    if (process.argv.length > 3 || protocol !== 'https:' ||
-        (input !== origin && input !== origin + '/')) {
-        throw new Error();
-    }
 
-    // Playwright's debug output may contain the diagnostic URL.
-    stage = 'environment';
-    if (process.env.DEBUG || process.env.PWDEBUG) throw new Error();
+async function verify(origin, remote) {
+    const { hostname, port } = new URL(origin);
     stage = 'adapter';
     const adapter = pathToFileURL(resolve('dev/preview.mjs'));
     const { preflight, mint, exercise } = await import(adapter.href);
@@ -76,19 +66,9 @@ try {
     await preflight(origin);
 
     if (remote) {
-        stage = 'local';
-        await checkLocal(origin);
-        stage = 'expose';
-        tunnel = share(origin);
-        deadline = setTimeout(() => {
-            tunnel.stop();
-            console.error('Preview failed at deadline. No link released.');
-            process.exitCode = 1;
-            // Allow the child its three-second termination grace period even if
-            // an adapter has left a live handle behind.
-            setTimeout(() => process.exit(1), 4000).unref();
-        }, 180000);
-        origin = await tunnel.ready;
+        parentPort.postMessage({ ready: true });
+        [origin] = await once(parentPort, 'message');
+        parentPort.ref(); // Keep an idle adapter alive until the supervisor times out.
         stage = 'tunnel';
         await preflight(origin);
     }
@@ -111,6 +91,13 @@ try {
             if (new URL(route.request().url()).origin === origin) return route.continue();
             failed = true;
             return route.abort();
+        });
+        const expected = new URL(origin);
+        await context.routeWebSocket('**', socket => {
+            const target = new URL(socket.url());
+            if (target.protocol === 'wss:' && target.host === expected.host) return socket.connectToServer();
+            failed = true;
+            return socket.close();
         });
         context.on('response', response => {
             if (new URL(response.url()).origin !== origin || response.status() >= 400) failed = true;
@@ -152,20 +139,100 @@ try {
     if (fresh.searchParams.get('signature') === used || destination(fresh) !== destination(diagnostic)) {
         throw new Error();
     }
-    if (tunnel) {
-        stage = 'tunnel';
-        if (!tunnel.active()) throw new Error();
+    return fresh.href;
+}
+
+// The supervisor never executes project code. Synchronous adapter work cannot
+// block its deadline, PHP parent checks or tunnel shutdown.
+async function supervise(origin) {
+    const parent = Number(process.env.AI_HARNESS_PREVIEW_PARENT);
+    const worker = new Worker(new URL(import.meta.url), { workerData: { origin } });
+    let tunnel, deadline, monitor;
+    function stop() {
+        clearTimeout(deadline);
+        clearInterval(monitor);
+        tunnel?.stop();
+        void worker.terminate();
+    }
+    function hasParent() {
+        return !parent || process.ppid === parent;
+    }
+    try {
+        const failed = new Promise((_, reject) => {
+            worker.once('exit', () => reject(new Error()));
+            if (parent) monitor = setInterval(() => {
+                if (!hasParent()) {
+                    stop();
+                    reject(new Error());
+                }
+            }, 250);
+        });
+        const receive = async () => {
+            const [message] = await Promise.race([once(worker, 'message'), failed]);
+            if (message.failure) {
+                stage = message.failure;
+                throw Object.assign(new Error(), { code: message.code });
+            }
+            return message;
+        };
+        if (!(await receive()).ready || !hasParent()) throw new Error();
+        stage = 'local';
+        await checkLocal(origin);
+        if (!hasParent()) throw new Error();
+        stage = 'expose';
+        tunnel = share(origin);
+        const limit = performance.now() + 180000;
+        const expired = new Promise((_, reject) => {
+            deadline = setTimeout(() => {
+                stage = 'deadline';
+                stop();
+                reject(new Error());
+            }, 180000);
+        });
+        const publicOrigin = await Promise.race([tunnel.ready, expired, failed]);
+        const result = receive();
+        worker.postMessage(publicOrigin);
+        const { link } = await Promise.race([result, expired]);
+        if (performance.now() >= limit) {
+            stage = 'deadline';
+            throw new Error();
+        }
+        if (!link || !hasParent() || !tunnel.active()) throw new Error();
         process.stdout.once('error', () => {
-            tunnel.stop();
+            stop();
             process.exitCode = 1;
         });
+        process.stdout.write(link + '\n', () => clearTimeout(deadline));
+        void worker.terminate();
+        monitor?.unref();
+    } catch (error) {
+        stop();
+        throw error;
     }
-    process.stdout.write(fresh.href + '\n', () => clearTimeout(deadline));
+}
+
+try {
+    if (parentPort && workerData?.origin) {
+        const link = await verify(workerData.origin, true);
+        parentPort.postMessage({ link });
+    } else {
+        const { input, remote } = previewTarget(process.argv[2]);
+        const { origin, protocol } = new URL(input);
+        if (process.argv.length > 3 || protocol !== 'https:' ||
+            (input !== origin && input !== origin + '/')) {
+            throw new Error();
+        }
+
+        // Playwright's debug output may contain the diagnostic URL.
+        stage = 'environment';
+        if (process.env.DEBUG || process.env.PWDEBUG) throw new Error();
+        if (remote) await supervise(origin);
+        else process.stdout.write(await verify(origin, false) + '\n');
+    }
 } catch (error) {
-    clearTimeout(deadline);
-    tunnel?.stop();
-    // Neither application output nor Playwright exception messages are safe to echo.
-    const code = checks.has(error?.code) ? ' (' + error.code + ')' : '';
-    console.error('Preview failed at ' + stage + code + '. No link released.');
+    // Never echo adapter output, browser exceptions or credentials.
+    const code = checks.has(error?.code) ? error.code : undefined;
+    if (parentPort) parentPort.postMessage({ failure: stage, code });
+    else console.error('Preview failed at ' + stage + (code ? ' (' + code + ')' : '') + '. No link released.');
     process.exitCode = 1;
 }

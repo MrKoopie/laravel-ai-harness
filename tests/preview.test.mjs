@@ -48,6 +48,7 @@ function run(t, scenario, host = origin) {
             }
         }
         export function mint(origin) {
+            if (scenario === 'socket-ok') assert.ok(globalThis.connected);
             ++calls;
             if (calls > 1) assert.ok(globalThis.checked && globalThis.closed);
             const expiry = scenario === 'expired' ? 1 : Math.floor(Date.now() / 1000) + 300;
@@ -78,6 +79,17 @@ function run(t, scenario, host = origin) {
                 assert.ok(!options.ignoreHTTPSErrors);
                 return {
                     async route(pattern, callback) { this.intercept = callback; },
+                    async routeWebSocket(pattern, handle) {
+                        const scenario = process.env.SCENARIO;
+                        if (!scenario.startsWith('socket-')) return;
+                        const url = { 'socket-wrong': 'wss://other.test', 'socket-insecure': 'ws://preview.example',
+                            'socket-port': 'wss://preview.example:8443' }[scenario] || 'wss://preview.example';
+                        await handle({
+                            url: () => url + '/events',
+                            close() { assert.notEqual(scenario, 'socket-ok'); },
+                            connectToServer() { globalThis.connected = true; },
+                        });
+                    },
                     on(type, handle) {
                         const scenario = process.env.SCENARIO;
                         if (type === 'requestfailed') {
@@ -124,6 +136,7 @@ function run(t, scenario, host = origin) {
 }
 
 for (const [scenario, stage] of [
+    ['socket-wrong', 'resources'], ['socket-port', 'resources'], ['socket-insecure', 'resources'],
     ['xhr', 'resources'], ['fetch', 'resources'], ['late', 'resources'], ['pending', 'resources'],
     ['WORKTREE', 'WORKTREE'], ['API', 'API'], ['DATA', 'DATA'],
     ['expired', 'diagnostic'], ['404', 'login'], ['logout', 'scenario'],
@@ -149,7 +162,7 @@ test('rejects a host with credentials, HTTP or a path', t => {
 });
 
 test('the only output is a fresh, unopened link after a successful exercise', t => {
-    for (const [scenario, suffix] of [['ok', 2], ['collision', 3]]) {
+    for (const [scenario, suffix] of [['socket-ok', 2], ['ok', 2], ['collision', 3]]) {
         const result = run(t, scenario);
         assert.equal(result.status, 0, result.stderr);
         assert.equal(result.stderr, '');
@@ -181,7 +194,7 @@ function machine(t, scenario, args = [], overrides = {}) {
     writeFileSync(join(cwd, '.env'), `APP_ENV=local\nAPP_URL="${site}"\n`);
     writeFileSync(join(cwd, 'mock.cjs'), `
         const https = require('node:https');
-        if (process.env.SCENARIO === 'stalled') {
+        if (['stalled', 'blocking'].includes(process.env.SCENARIO)) {
             const schedule = global.setTimeout;
             global.setTimeout = (fn, ms, ...args) => schedule(fn, ms === 180000 ? 250 : ms, ...args);
         }
@@ -219,6 +232,9 @@ while true; do sleep 0.05; done
         }
         export function mint(origin) {
             if (!verified) throw Error();
+            if (i && process.env.SCENARIO === 'blocking') {
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);
+            }
             return origin + '/login?expires=4102444800&signature=token' + ++i;
         }
         export function exercise() { if (process.env.SCENARIO === 'logout') throw Error(); }
@@ -227,7 +243,7 @@ while true; do sleep 0.05; done
         exports.chromium = { launch: async () => ({
             close() {},
             newContext: async () => ({
-                route() {}, on() {},
+                route() {}, routeWebSocket() {}, on() {},
                 newPage: async () => ({
                     goto: async () => ({ ok: () => true }),
                     url: () => 'https://demo.sharedwithexpose.com/account',
@@ -258,6 +274,7 @@ test('remote machine starts Expose automatically and keeps it alive until stoppe
 
 for (const [scenario, stage, started, args, overrides] of [
     ['stalled', 'deadline', true],
+    ['blocking', 'deadline', true],
     ['port', 'expose', true, [], { SCENARIO: 'offline' }],
     ['down', 'local', false],
     ['offline', 'expose', true],
@@ -276,7 +293,7 @@ for (const [scenario, stage, started, args, overrides] of [
         assert.match(result.stderr, new RegExp('failed at ' + stage));
         assert.doesNotMatch(result.stderr, /secret|token|https:/);
         assert.equal(existsSync(join(fixture.cwd, 'started')), started);
-        if (['mismatch', 'logout', 'stalled'].includes(scenario)) assert.ok(existsSync(join(fixture.cwd, 'stopped')));
+        if (['mismatch', 'logout', 'stalled', 'blocking'].includes(scenario)) assert.ok(existsSync(join(fixture.cwd, 'stopped')));
     });
 }
 
@@ -304,4 +321,25 @@ test('the native command refuses conflicting modes before starting Expose', t =>
     assert.match(result.stderr, /Choose either --local or --remote/);
     assert.equal(result.stdout, '');
     assert.ok(!existsSync(join(cwd, 'started')));
+});
+
+test('killing only the fallback PHP launcher closes an active tunnel', async t => {
+    const { cwd, env, args } = machine(t, 'ok');
+    const php = spawn('php', ['-d', 'disable_functions=pcntl_exec', cli, ...args], {
+        cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    t.after(() => {
+        try { process.kill(-php.pid, 'SIGTERM'); } catch { /* group already exited */ }
+    });
+    const output = await Promise.race([
+        once(php.stdout, 'data'),
+        once(php, 'exit').then(() => []),
+    ]);
+    assert.ok(output.length);
+    php.kill('SIGKILL');
+    const limit = Date.now() + 3000;
+    while (!existsSync(join(cwd, 'stopped')) && Date.now() < limit) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.ok(existsSync(join(cwd, 'stopped')));
 });

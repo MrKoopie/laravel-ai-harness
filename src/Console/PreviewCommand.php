@@ -52,6 +52,8 @@ final class PreviewCommand extends Command
             throw new \RuntimeException('Unable to start the preview runner.');
         }
 
-        return $this->processes->run([$node, ...$args], $cwd, $output, timeout: null);
+        return $this->processes->run([$node, ...$args], $cwd, $output, [
+            'AI_HARNESS_PREVIEW_PARENT' => (string) getmypid(),
+        ], timeout: null);
     }
 }
