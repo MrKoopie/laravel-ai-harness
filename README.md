@@ -31,7 +31,7 @@ Personal application settings go in `.ai-harness.config.local`, for example `loc
 
 ## Requirements
 
-- PHP 8.2 or newer.
+- PHP 8.2 or newer. CI tests PHP 8.2 through 8.6.
 - Composer 2.2 or newer.
 - Bash on macOS, Linux, or WSL.
 - A Laravel application.
@@ -88,7 +88,7 @@ For Codex, generate setup, teardown, and persistent command settings with one co
 
 ```bash
 ai-harness init --global --agent=codex \
-  --runtime=yerd --php-version=8.5 --database=mysql --migrate --build
+  --runtime=yerd --php-version=8.6 --database=mysql --migrate --build
 ```
 
 This only writes configuration. Select **Laravel AI Harness (Codex)** in Codex before creating a worktree. Setup then prepares the application; teardown removes the checkout's owned site, development and testing MySQL databases, and numeric parallel-test databases. Host MySQL uses an existing local service and credentials from `.env` or `.env.example`; the harness does not start or stop that service. See [Codex configuration](docs/configuration.md#codex-environment-example).

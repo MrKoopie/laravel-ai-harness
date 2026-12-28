@@ -27,6 +27,7 @@ jobs:
           - '8.3'
           - '8.4'
           - '8.5'
+          - '8.6'
 
     steps:
       - name: Checkout
@@ -46,6 +47,9 @@ jobs:
 
       - name: Install dependencies
         run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Check dependencies against the running PHP version
+        run: composer check-platform-reqs
 
       - name: Run tests
         run: composer test

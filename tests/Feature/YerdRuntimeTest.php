@@ -13,7 +13,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Process\Process;
 
 /** @return array{string, array<string, string>} */
-function yerd_fixture(): array
+function yerd_fixture(string $version = '8.2'): array
 {
     $root = temp_directory('harness-yerd');
     mkdir($root.'/vendor');
@@ -21,7 +21,7 @@ function yerd_fixture(): array
     file_put_contents($root.'/vendor/autoload.php', '<?php');
     file_put_contents($root.'/artisan', '<?php');
     file_put_contents($root.'/.env', "APP_KEY=present\nAPP_URL=http://shared.test\n");
-    file_put_contents($root.'/.ai-harness.config', "runtime=yerd\nagents=\nphp_version=8.2\n");
+    file_put_contents($root.'/.ai-harness.config', "runtime=yerd\nagents=\nphp_version={$version}\n");
     file_put_contents($root.'/sites.json', '[]');
     file_put_contents($root.'/status.json', json_encode(['tld' => 'test', 'default_php' => '8.5', 'http' => ['bound' => 80], 'https' => ['bound' => 443]], JSON_THROW_ON_ERROR));
     file_put_contents($root.'/log', '');
@@ -60,7 +60,7 @@ file_put_contents($root.'/sites.json', json_encode(array_values($sites)));
 PHP_SCRIPT;
     $script = str_replace("\$root = getenv('YERD_FIXTURE');", '$root = '.var_export($root, true).';', $script);
     write_executable($root.'/bin/yerd', '#!'.PHP_BINARY."\n".$script);
-    foreach (['php', 'php8.2', 'php8.5'] as $shim) {
+    foreach (['php', 'php8.2', 'php8.5', 'php8.6'] as $shim) {
         symlink($root.'/bin/yerd', $root.'/bin/'.$shim);
     }
     // Keep native bootstrap execution out of the fake PHP shims.
@@ -132,17 +132,19 @@ test('Yerd refuses unowned collisions and reassigned owned sites', function (): 
     }
 });
 
-test('Yerd uses versioned PHP for all PHP tools and forwards arguments and exit status', function (): void {
-    [$root, $env] = yerd_fixture();
-    write_executable($root.'/bin/composer', "#!/usr/bin/env php\n<?php echo 'composer';");
-    foreach (['php', 'artisan', 'test', 'composer'] as $tool) {
-        $process = yerd_harness([$tool, 'value with spaces', '$(never executed)'], $root, $env + ['YERD_PHP_EXIT' => '23']);
-        $process->run();
-        $data = json_decode($process->getOutput(), true, flags: JSON_THROW_ON_ERROR);
-        expect($process->getExitCode())->toBe(23)->and($data['shim'])->toBe('php8.2')
-            ->and(array_slice($data['args'], -2))->toBe(['value with spaces', '$(never executed)']);
-    }
-});
+foreach (['8.2', '8.6'] as $version) {
+    test("Yerd uses PHP {$version} for all PHP tools and forwards arguments and exit status", function () use ($version): void {
+        [$root, $env] = yerd_fixture($version);
+        write_executable($root.'/bin/composer', "#!/usr/bin/env php\n<?php echo 'composer';");
+        foreach (['php', 'artisan', 'test', 'composer'] as $tool) {
+            $process = yerd_harness([$tool, 'value with spaces', '$(never executed)'], $root, $env + ['YERD_PHP_EXIT' => '23']);
+            $process->run();
+            $data = json_decode($process->getOutput(), true, flags: JSON_THROW_ON_ERROR);
+            expect($process->getExitCode())->toBe(23)->and($data['shim'])->toBe('php'.$version)
+                ->and(array_slice($data['args'], -2))->toBe(['value with spaces', '$(never executed)']);
+        }
+    });
+}
 
 test('Yerd runtime reads the linked site version or default when no PHP version is configured', function (): void {
     [$root, $env] = yerd_fixture();

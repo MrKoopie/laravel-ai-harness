@@ -29,7 +29,7 @@ Run all checks before you open a pull request. CI runs the same checks.
 | `composer shellcheck` | ShellCheck on the bundled shell scripts. |
 | `composer validate --strict` | Composer metadata. |
 
-CI runs the tests on PHP 8.2, 8.3, 8.4, and 8.5.
+CI runs the tests on PHP 8.2, 8.3, 8.4, 8.5, and 8.6.
 
 ## Test coverage
 
