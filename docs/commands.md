@@ -209,7 +209,10 @@ Never send a signed login to a guessed host.
 The runner checks the project and local HTTPS response first, reads Yerd's
 loopback DNS listener, starts Expose and repeats preflight on its HTTPS
 `*.sharedwithexpose.com` origin. Browser checks then run through the tunnel.
-Verification has a three-minute deadline from Expose startup until handoff.
+The adapter has three minutes to load and finish its initial preflight before
+the tunnel starts. A separate three-minute deadline runs from Expose startup
+until handoff. Cancelling during verification stops the worker and tunnel
+and exits with an error without printing a login link.
 A supervisor runs the remote adapter in a worker so blocking project code
 cannot delay tunnel shutdown. When PHP remains the parent, the supervisor
 checks that it is still running even after handoff. WebSockets must use

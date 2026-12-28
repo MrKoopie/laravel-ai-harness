@@ -194,14 +194,28 @@ function machine(t, scenario, args = [], overrides = {}) {
     writeFileSync(join(cwd, '.env'), `APP_ENV=local\nAPP_URL="${site}"\n`);
     writeFileSync(join(cwd, 'mock.cjs'), `
         const https = require('node:https');
-        if (['stalled', 'blocking'].includes(process.env.SCENARIO)) {
+        if (['stalled', 'blocking', 'initial', 'cancel'].includes(process.env.SCENARIO)) {
             const schedule = global.setTimeout;
-            global.setTimeout = (fn, ms, ...args) => schedule(fn, ms === 180000 ? 250 : ms, ...args);
+            global.setTimeout = (fn, ms, ...args) => schedule(fn, ms === 180000 ? 800 : ms, ...args);
         }
         const tls = require('node:tls');
+        const assert = require('node:assert/strict');
         const { EventEmitter } = require('node:events');
+        const timeout = AbortSignal.timeout.bind(AbortSignal);
+        const durations = new WeakMap();
+        AbortSignal.timeout = ms => {
+            const signal = timeout(ms);
+            durations.set(signal, ms);
+            return signal;
+        };
         https.get = (origin, opts, cb) => {
-            if (origin !== '${site}' || opts.family !== 4) throw Error();
+            assert.equal(origin, '${site}');
+            assert.equal(opts.family, 4);
+            let resolved;
+            opts.lookup(new URL(origin).hostname, {}, (...args) => { resolved = args; });
+            assert.deepEqual(resolved, [null, '127.0.0.1', 4]);
+            assert.deepEqual(opts.ca, tls.getCACertificates('system'));
+            assert.equal(durations.get(opts.signal), 10000);
             cb({ resume() {}, statusCode: process.env.SCENARIO === 'down' ? 500 : 200 });
             return new EventEmitter();
         };
@@ -225,8 +239,15 @@ while true; do sleep 0.05; done
         import { existsSync } from 'node:fs';
         let verified = false, i = 0;
         export function preflight(origin) {
+            if (process.env.SCENARIO === 'initial') {
+                return new Promise(resolve => setTimeout(resolve, 2000));
+            }
             if (origin === '${site}' && !existsSync('started')) return;
             if (origin !== 'https://demo.sharedwithexpose.com' || process.env.SCENARIO === 'mismatch') throw Error();
+            if (process.env.SCENARIO === 'cancel') {
+                process.kill(process.pid, 'SIGTERM');
+                return new Promise(() => {});
+            }
             if (process.env.SCENARIO === 'stalled') return new Promise(() => {});
             verified = true;
         }
@@ -273,6 +294,8 @@ test('remote machine starts Expose automatically and keeps it alive until stoppe
 });
 
 for (const [scenario, stage, started, args, overrides] of [
+    ['initial', 'deadline', false],
+    ['cancel', 'cancelled', true],
     ['stalled', 'deadline', true],
     ['blocking', 'deadline', true],
     ['port', 'expose', true, [], { SCENARIO: 'offline' }],
@@ -293,7 +316,7 @@ for (const [scenario, stage, started, args, overrides] of [
         assert.match(result.stderr, new RegExp('failed at ' + stage));
         assert.doesNotMatch(result.stderr, /secret|token|https:/);
         assert.equal(existsSync(join(fixture.cwd, 'started')), started);
-        if (['mismatch', 'logout', 'stalled', 'blocking'].includes(scenario)) assert.ok(existsSync(join(fixture.cwd, 'stopped')));
+        if (['mismatch', 'logout', 'stalled', 'blocking', 'cancel'].includes(scenario)) assert.ok(existsSync(join(fixture.cwd, 'stopped')));
     });
 }
 

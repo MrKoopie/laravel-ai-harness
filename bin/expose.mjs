@@ -88,6 +88,5 @@ export function share(origin) {
             stream.on('data', inspect);
         }
     });
-    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, stop);
     return { ready, stop, active: () => !closed && !stopping && child.exitCode === null && child.signalCode === null };
 }

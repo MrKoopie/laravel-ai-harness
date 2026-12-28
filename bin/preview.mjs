@@ -148,6 +148,13 @@ async function supervise(origin) {
     const parent = Number(process.env.AI_HARNESS_PREVIEW_PARENT);
     const worker = new Worker(new URL(import.meta.url), { workerData: { origin } });
     let tunnel, deadline, monitor;
+    const timeout = 180000;
+    const { promise: failed, reject } = Promise.withResolvers();
+    function cancel(reason) {
+        stage = reason;
+        stop();
+        reject(new Error());
+    }
     function stop() {
         clearTimeout(deadline);
         clearInterval(monitor);
@@ -158,15 +165,10 @@ async function supervise(origin) {
         return !parent || process.ppid === parent;
     }
     try {
-        const failed = new Promise((_, reject) => {
-            worker.once('exit', () => reject(new Error()));
-            if (parent) monitor = setInterval(() => {
-                if (!hasParent()) {
-                    stop();
-                    reject(new Error());
-                }
-            }, 250);
-        });
+        worker.once('exit', () => reject(new Error()));
+        if (parent) monitor = setInterval(() => {
+            if (!hasParent()) cancel('parent');
+        }, 250);
         const receive = async () => {
             const [message] = await Promise.race([once(worker, 'message'), failed]);
             if (message.failure) {
@@ -175,24 +177,23 @@ async function supervise(origin) {
             }
             return message;
         };
+        deadline = setTimeout(cancel, timeout, 'deadline');
         if (!(await receive()).ready || !hasParent()) throw new Error();
+        clearTimeout(deadline);
         stage = 'local';
-        await checkLocal(origin);
+        await Promise.race([checkLocal(origin), failed]);
         if (!hasParent()) throw new Error();
         stage = 'expose';
         tunnel = share(origin);
-        const limit = performance.now() + 180000;
-        const expired = new Promise((_, reject) => {
-            deadline = setTimeout(() => {
-                stage = 'deadline';
-                stop();
-                reject(new Error());
-            }, 180000);
-        });
-        const publicOrigin = await Promise.race([tunnel.ready, expired, failed]);
+        for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+            process.once(signal, () => cancel('cancelled'));
+        }
+        const limit = performance.now() + timeout;
+        deadline = setTimeout(cancel, timeout, 'deadline');
+        const publicOrigin = await Promise.race([tunnel.ready, failed]);
         const result = receive();
         worker.postMessage(publicOrigin);
-        const { link } = await Promise.race([result, expired]);
+        const { link } = await result;
         if (performance.now() >= limit) {
             stage = 'deadline';
             throw new Error();
