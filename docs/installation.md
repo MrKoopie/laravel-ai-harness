@@ -51,7 +51,7 @@ For parameter-based setup, use the same global command with your selections:
 
 ```bash
 ai-harness init --global --agents=codex,claude \
-  --runtime=yerd --php-version=8.5 --database=mysql --migrate --build
+  --runtime=yerd --php-version=8.6 --database=mysql --migrate --build
 ```
 
 Use a package version that includes these options (`ai-harness init --help` lists them). A repository change does not update an existing Composer-global installation; install the updated package before using new options. `init --global` alone continues to generate the basic integration.
