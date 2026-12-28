@@ -162,3 +162,88 @@ Claude Code calls this command from the hooks in `.claude/settings.json`. You do
 ```
 
 The default is the current directory.
+
+## Preview
+
+Run `ai-harness preview` from the root of a trusted project with Node 22.15+,
+Playwright 1.48+, Chromium and a project adapter. For a project-local installation
+use `vendor/bin/ai-harness preview`. The command reads the literal HTTPS
+`.test` APP_URL and APP_ENV=local from the project .env and executes
+`dev/preview.mjs` with the project's Playwright installation.
+
+### Machine settings
+
+Local is the default. To automatically start Expose for previews on a remote
+development machine, configure the user account once, outside the project:
+
+```bash
+config="${XDG_CONFIG_HOME:-$HOME/.config}/ai-harness"
+mkdir -p "$config"
+printf '%s\n' remote > "$config/preview-mode"
+```
+
+The first applicable setting wins:
+
+1. `ai-harness preview --local` or `ai-harness preview --remote`.
+2. `AI_HARNESS_PREVIEW_MODE=local` or `AI_HARNESS_PREVIEW_MODE=remote`.
+3. The `preview-mode` file containing `local` or `remote`.
+
+Unknown values stop the command. Use `--local` for internal checks. Ordinary
+test commands do not start a tunnel. The original lower-level invocation
+`node /path/to/bin/preview.mjs https://project.test` always checks the supplied
+origin directly and never starts Expose, even on a remote machine.
+
+### Remote operation
+
+Only run a remote preview when authorized to expose the entire demo site.
+Use isolated demo data, disable debug output and limit forwarded-header trust
+to the local proxy. Restrict access to the Expose inspection dashboard and
+its captured traffic before sharing. Discarding CLI output does not disable
+the client's request history. Expose 4.2.0 can listen on all IPv4 interfaces.
+Verify network access restrictions before using signed links. Install and
+configure Yerd and Expose on the same machine.
+The project must check the Yerd checkout and verify a fresh checkout-specific
+challenge on the public origin in `preflight` before accepting a tunnel.
+Never send a signed login to a guessed host.
+
+The runner checks the project and local HTTPS response first, reads Yerd's
+loopback DNS listener, starts Expose and repeats preflight on its HTTPS
+`*.sharedwithexpose.com` origin. Browser checks then run through the tunnel.
+The adapter has three minutes to load and finish its initial preflight before
+the tunnel starts. A separate three-minute deadline runs from Expose startup
+until handoff. Cancelling during verification stops the worker and tunnel
+and exits with an error without printing a login link.
+A supervisor runs the remote adapter in a worker so blocking project code
+cannot delay tunnel shutdown. When PHP remains the parent, the supervisor
+checks that it is still running even after handoff. WebSockets must use
+WSS on the same host and port as the preview.
+After the exercise the runner allows up to ten seconds for pending assets,
+XHR and fetch calls to finish. Failures through browser shutdown block handoff.
+Failure stops the tunnel without returning a local fallback. Keep the command
+running while using the link. Ctrl+C stops the foreground tunnel. Closing
+the tunnel does not revoke authenticated sessions.
+
+The project adapter must export three functions. Throw on failure and keep
+stdout and stderr silent. Capture child process output privately.
+
+- `preflight(origin)` checks the local environment, worktree, trusted host,
+  active database, required API configuration, user role and test data.
+- `mint(origin)` returns a Laravel temporary signed HTTPS URL with `expires`
+  and `signature`. Each call must target the same account and action.
+- `exercise(page, origin)` verifies the signed-in identity and role, opens a
+  representative protected record through the UI and verifies the result
+  and session on the destination page. Use read-only actions.
+
+The runner uses a fresh browser context with service workers blocked. For
+`.test` hosts it verifies the loopback server's TLS certificate against the
+system CA store and hostname before allowing that leaf public key in the
+temporary Chromium process. An untrusted local certificate stops the check.
+Public hosts use normal browser trust. Serve assets from the same HTTPS origin. Unset `DEBUG` and `PWDEBUG` before use.
+The command exits nonzero on failure and reports a stage. Adapters can set
+`error.code` to `WORKTREE`, `DATABASE`, `API`, `DATA`, `ASSETS`, `ROLE` or
+`SESSION` for more detail. Fix the issue and rerun the command.
+
+On success stdout contains only the fresh handoff URL. Treat it as a secret.
+Do not log, record, commit or open it during validation. Only the diagnostic
+link is opened. The runner retries once at the next second if Laravel
+generates the same signature twice.
