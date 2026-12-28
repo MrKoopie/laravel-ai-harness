@@ -2,6 +2,12 @@
 
 This page is for contributors to the package itself.
 
+## Pull requests and releases
+
+[MrKoopie/laravel-ai-harness](https://github.com/MrKoopie/laravel-ai-harness) is the source of truth for the package. Open pull requests against its `main` branch. Check the target repository before pushing, especially when working from a fork.
+
+Maintainers create version tags and publish [GitHub releases](https://github.com/MrKoopie/laravel-ai-harness/releases) directly in this repository. No sync from another repository is required. After publishing, check that the source reference for the released version of [`mrkoopie/laravel-ai-harness` on Packagist](https://packagist.org/packages/mrkoopie/laravel-ai-harness) matches the tagged commit.
+
 ## Requirements
 
 - PHP 8.2 or newer.
